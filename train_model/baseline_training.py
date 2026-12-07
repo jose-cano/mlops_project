@@ -4,7 +4,7 @@ import joblib
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, classification_report, roc_auc_score, f1_score, precision_score, recall_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -28,7 +28,7 @@ MODELS_DIR = PROJECT_ROOT / "models"
 DICTIONARY_PATH = BRONZE_DIR / "WiDS Datathon 2020 Dictionary.csv"
 TRAIN_PATH = SILVER_DIR / "train.csv"
 EVAL_PATH = SILVER_DIR / "eval.csv"
-MODEL_OUT_PATH = MODELS_DIR / "baseline_logreg.joblib"
+MODEL_OUT_PATH = MODELS_DIR / "baseline_randforest.joblib"
 
 TARGET = "hospital_death"
 RANDOM_STATE = 42
@@ -103,7 +103,7 @@ def load_split(path: Path) -> tuple[pd.DataFrame, pd.Series]:
 
 
 def build_baseline_pipeline(numerical_cols: list[str], categorical_cols: list[str]) -> Pipeline:
-    """Build a preprocessing + Logistic Regression pipeline from dictionary-defined column types."""
+    """Build a preprocessing + Random forest pipeline from dictionary-defined column types."""
     numeric_transformer = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="median")),
@@ -126,11 +126,7 @@ def build_baseline_pipeline(numerical_cols: list[str], categorical_cols: list[st
         remainder="drop",
     )
 
-    classifier = LogisticRegression(
-        max_iter=1000,
-        class_weight="balanced",
-        random_state=RANDOM_STATE,
-    )
+    classifier = RandomForestClassifier(class_weight='balanced', random_state=RANDOM_STATE)
 
     return Pipeline(
         steps=[
@@ -184,7 +180,7 @@ def main() -> None:
 
     pipeline = build_baseline_pipeline(numerical_cols, categorical_cols)
 
-    logger.info("Fitting Logistic Regression baseline...")
+    logger.info("Fitting Random Forest baseline...")
     pipeline.fit(X_train, y_train)
 
     evaluate_model(pipeline, X_eval, y_eval)
