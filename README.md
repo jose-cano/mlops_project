@@ -21,9 +21,9 @@ This branch:
 - Explores the prediction target (`hospital_death`).
 - Investigates class imbalance and feature relationships.
 - Determines preprocessing requirements.
-- Creates a reproducible train/test split.
+- Creates a reproducible train/eval/test split.
 - Builds a scikit-learn preprocessing pipeline.
-- Establishes a baseline model using cross-validation.
+- Establishes a baseline model.
 
 ---
 
