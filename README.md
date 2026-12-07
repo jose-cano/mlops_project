@@ -1,90 +1,109 @@
-# Phase 01 — Data Ingestion
+# 02_ml_baseline
 
-This branch represents the **first milestone** in the MLOps learning project.
+## Purpose
 
-The goal of this phase is **not** to train a machine learning model. Instead, the focus is on building a reproducible **data ingestion pipeline** that transforms raw source data into a clean, validated dataset suitable for downstream machine learning.
+This branch establishes the first machine learning baseline for the ICU mortality prediction project.
 
-A common misconception in many machine learning tutorials is that the workflow begins with a perfectly clean `train.csv`. In production systems, however, machine learning is only one stage of a larger data lifecycle. Before feature engineering or model training can begin, data must first be ingested, validated, and standardized.
+The previous phase focused on **data engineering**: converting raw ICU data into a trusted Silver dataset.
 
-This phase focuses exclusively on those data engineering responsibilities.
+This phase begins the ML workflow by answering:
+
+> Can we build a reproducible model that provides a reasonable starting point?
+
+The goal is not to find the best model yet, but to create a baseline that future experiments can be compared against.
 
 ---
 
 ## Objectives
 
-By the end of this phase we will:
+This branch:
 
-- Explore the raw ICU dataset from a data engineering perspective.
-- Identify data quality issues.
-- Define validation and cleaning rules.
-- Implement a reusable ingestion pipeline in Python.
-- Produce a curated dataset for downstream machine learning workflows.
-
-No feature engineering or model training occurs in this phase.
+- Explores the prediction target (`hospital_death`).
+- Investigates class imbalance and feature relationships.
+- Determines preprocessing requirements.
+- Creates a reproducible train/test split.
+- Builds a scikit-learn preprocessing pipeline.
+- Establishes a baseline model using cross-validation.
 
 ---
 
-## Repository Structure
+## Evaluation Strategy
 
-```text
-project/
-│
-├── data/
-│   ├── bronze/
-│   │   └── raw.csv
-|   |   └── WiDS Datathon 2020 Dictionary.csv
-│   ├── silver/
-|   |   └──icu_data.csv
-│   └── gold/
-│
-├── notebooks/
-│   └── 01_eda_ingestion.ipynb
-│
-├── data_engineering/
-│   └── ingest_data.py
-│
-└── README.md
+The train/test split should reflect how the model will be used after deployment.
+
+Examples:
+
+- Future patients from the same hospitals → stratified random split.
+- Patients from unseen hospitals → hospital-based split.
+- Future patients over time → temporal split.
+
+For this project, we assume the model will predict future ICU patients from hospitals represented in the training data. Therefore, a stratified random split is used as the baseline approach.
+
+---
+
+## Preventing Data Leakage
+
+The dataset is divided into:
+
 ```
 
-### `data/`
+silver/
+train.csv
+eval.csv
+test.csv
 
-The project follows a simplified **Medallion Architecture**.
+```
 
-- **Bronze** – Raw source data exactly as received.
-- **Silver** – Cleaned, validated, and standardized data.
-- **Gold** – Business- or domain-specific datasets for downstream consumers.
+The training data is used for:
 
-### `notebooks/`
+- Preprocessing decisions.
+- Model selection.
+- Hyperparameter tuning.
+- Cross-validation.
 
-Contains exploratory notebooks used to understand the dataset and define reusable ingestion rules.
-
-These notebooks document the reasoning behind the ingestion pipeline but are **not** required to execute the project.
-
-### `data_engineering/`
-
-At this stage, `data_engineering/` contains reusable Python code for the data ingestion pipeline.
-
-Unlike notebooks, this code is intended to be automated, tested, and reused.
-
-For this project, the ingestion pipeline reads from a static CSV file to keep the focus on the engineering concepts rather than infrastructure. In a production environment, however, this layer would typically ingest data from operational systems rather than local files. Common examples include:
-
-- Loading newly arrived files from a cloud data lake or object storage.
-- Reading from transactional or analytical databases.
-- Consuming data from APIs or streaming platforms.
-- Executing scheduled ingestion jobs as new data becomes available.
-
-Regardless of the source, the responsibility of the ingestion pipeline is the same: retrieve raw data, validate its quality, apply standardized cleaning rules, and produce a trusted dataset for downstream consumers.
-
-> **Note:** In many organizations, the Medallion Architecture is **not part of the machine learning project itself**. Instead, it is maintained by a data engineering or platform team that ingests and curates data from operational systems. Data scientists and ML engineers typically begin their work by consuming the trusted datasets produced by these pipelines rather than interacting with raw source data directly.
->
-> For educational purposes, this project includes a simplified Medallion Architecture so we can demonstrate where machine learning fits within the broader data lifecycle. By implementing both the ingestion pipeline and the ML pipeline ourselves, we gain a more complete understanding of how production ML systems are built end-to-end.
+The test set remains untouched until final evaluation.
 
 ---
 
-## Learning Focus
+## Baseline Model
 
-This phase introduces the distinction between **Data Engineering** and **Machine Learning Engineering**.
+The baseline uses a complete scikit-learn pipeline:
 
-The outcome is a trusted dataset—not a trained model.
+```
 
-Later phases will build upon the curated data produced here by adding feature engineering, model training, experiment tracking, deployment, and monitoring.
+Features
+|
+|
+Missing Value Imputation
+|
+|
+Categorical Encoding
+|
+|
+Random Forest Classifier
+|
+|
+ROC-AUC Evaluation
+
+```
+
+Using a pipeline ensures preprocessing steps are learned only from training data and can later be saved and deployed as a single object.
+
+---
+
+## Model Evaluation
+
+The baseline model uses:
+
+- `RandomForestClassifier`
+- Full scikit-learn pipeline
+
+The primary metric used for comparing experiments is mean cross-validated ROC-AUC.
+
+---
+
+## Next Steps
+
+Next steps are to instroduce cross validation and hyperparameter optimization.
+As more experiments are introduced, tracking which preprocessing choices, features, and models produced the best results becomes increasingly difficult.
+The next phase will also introduce experiment tracking with MLflow.
