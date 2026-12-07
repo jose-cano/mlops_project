@@ -1,0 +1,32 @@
+# Python virtual environments
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Jupyter notebooks
+.ipynb_checkpoints/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# IDE settings
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Optional: Ignore large datasets and ML artifacts
+# Uncomment these if you don't want to track them.
+# data/
+# models/
+# *.pt
+# *.pth
+# *.pkl
