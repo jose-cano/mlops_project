@@ -97,6 +97,8 @@ The baseline model uses:
 
 - `RandomForestClassifier`
 - Full scikit-learn pipeline
+- Cross-validation
+- Hyperparameter optimization for metric of interest
 
 The primary metric used for comparing experiments is mean cross-validated ROC-AUC.
 
@@ -104,6 +106,5 @@ The primary metric used for comparing experiments is mean cross-validated ROC-AU
 
 ## Next Steps
 
-Next steps are to instroduce cross validation and hyperparameter optimization.
+Next steps are to instroduce a config and utils file for organizing our code, feature engineering for ML, and experiment tracking using MLFlow.
 As more experiments are introduced, tracking which preprocessing choices, features, and models produced the best results becomes increasingly difficult.
-The next phase will also introduce experiment tracking with MLflow.

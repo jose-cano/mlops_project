@@ -1,13 +1,21 @@
-from pathlib import Path
 import logging
+from pathlib import Path
+
 import joblib
 import pandas as pd
+from scipy.stats import randint
 from sklearn.compose import ColumnTransformer
-from sklearn.impute import SimpleImputer
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import average_precision_score, classification_report, roc_auc_score, f1_score, precision_score, recall_score
+from sklearn.impute import SimpleImputer
+from sklearn.metrics import (
+    average_precision_score,
+    classification_report,
+    confusion_matrix,
+    roc_auc_score,
+)
+from sklearn.model_selection import RandomizedSearchCV
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder
 
 logging.basicConfig(
     level=logging.INFO,
@@ -28,13 +36,13 @@ MODELS_DIR = PROJECT_ROOT / "models"
 DICTIONARY_PATH = BRONZE_DIR / "WiDS Datathon 2020 Dictionary.csv"
 TRAIN_PATH = SILVER_DIR / "train.csv"
 EVAL_PATH = SILVER_DIR / "eval.csv"
-MODEL_OUT_PATH = MODELS_DIR / "baseline_randforest.joblib"
+MODEL_OUT_PATH = MODELS_DIR / "rf_tuned.joblib"
 
-TARGET = "hospital_death"
+TARGET_COL = "hospital_death"
 RANDOM_STATE = 42
 
-EXCLUDED_COLUMNS = [
-    TARGET,
+EXCLUDED_COLS = [
+    TARGET_COL,
     "encounter_id",
     "patient_id",
     "hospital_id",
@@ -48,45 +56,37 @@ EXCLUDED_COLUMNS = [
 # Functions
 # ---------------------------------------------------------------------
 
-def load_feature_types(dictionary_path: Path, feature_columns: list[str]) -> tuple[list[str], list[str]]:
-    """
-    Load categorical and numerical feature lists from the WiDS data dictionary,
-    apply known label fixes, and filter to features present in the split.
-    """
+def load_feature_columns(
+    dictionary_path: Path,
+    feature_cols: list[str],
+) -> tuple[list[str], list[str]]:
+    """Load numerical and categorical feature names from the WiDS data dictionary."""
     logger.info("Loading data dictionary from %s", dictionary_path)
-    dictionary = pd.read_csv(dictionary_path)
+    df_dict = pd.read_csv(dictionary_path)
 
-    categorical = (
-        dictionary[
-            dictionary["Data Type"].isin(["integer", "string", "binary"])
-        ]["Variable Name"]
-        .tolist()
-    )
+    cat_fields = df_dict[
+        df_dict["Data Type"].isin(["integer", "string", "binary"])
+    ]["Variable Name"].tolist()
 
-    numerical = (
-        dictionary[
-            dictionary["Data Type"] == "numeric"
-        ]["Variable Name"]
-        .tolist()
-    )
+    num_fields = df_dict[
+        df_dict["Data Type"] == "numeric"
+    ]["Variable Name"].tolist()
 
-    # BMI is incorrectly labeled in the original dictionary.
-    if "bmi" in categorical:
-        categorical.remove("bmi")
-    if "bmi" not in numerical:
-        numerical.append("bmi")
+    # BMI is mislabeled in the original data dictionary
+    if "bmi" in cat_fields:
+        cat_fields.remove("bmi")
+    if "bmi" not in num_fields:
+        num_fields.append("bmi")
 
-    # Handles case if data comes with extra columns
-    feature_set = set(feature_columns)
-    categorical_cols = [col for col in categorical if col in feature_set and col not in EXCLUDED_COLUMNS]
-    numerical_cols = [col for col in numerical if col in feature_set and col not in EXCLUDED_COLUMNS]
+    feature_set = set(feature_cols)
+    categorical_cols = [c for c in cat_fields if c in feature_set]
+    numerical_cols = [c for c in num_fields if c in feature_set]
 
     logger.info(
         "Dictionary mapping | %d numerical features | %d categorical features",
         len(numerical_cols),
         len(categorical_cols),
     )
-
     return numerical_cols, categorical_cols
 
 
@@ -95,72 +95,125 @@ def load_split(path: Path) -> tuple[pd.DataFrame, pd.Series]:
     logger.info("Loading %s", path.name)
     df = pd.read_csv(path)
 
-    y = df[TARGET]
-    cols_to_drop = [col for col in EXCLUDED_COLUMNS if col in df.columns]
+    cols_to_drop = [c for c in EXCLUDED_COLS if c in df.columns]
     X = df.drop(columns=cols_to_drop)
+    y = df[TARGET_COL]
 
+    logger.info("Loaded %s | rows=%d | features=%d", path.name, len(X), X.shape[1])
     return X, y
 
 
-def build_baseline_pipeline(numerical_cols: list[str], categorical_cols: list[str]) -> Pipeline:
-    """Build a preprocessing + Random forest pipeline from dictionary-defined column types."""
-    numeric_transformer = Pipeline(
-        steps=[
-            ("imputer", SimpleImputer(strategy="median")),
-            ("scaler", StandardScaler()),
-        ]
-    )
-
-    categorical_transformer = Pipeline(
+def build_pipeline(
+    numerical_cols: list[str],
+    categorical_cols: list[str],
+) -> Pipeline:
+    """Build preprocessing + Random Forest pipeline."""
+    categorical_pipeline = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="most_frequent")),
             ("encoder", OneHotEncoder(handle_unknown="ignore")),
         ]
     )
 
+    numerical_pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+        ]
+    )
+
     preprocessor = ColumnTransformer(
         transformers=[
-            ("num", numeric_transformer, numerical_cols),
-            ("cat", categorical_transformer, categorical_cols),
+            ("cat", categorical_pipeline, categorical_cols),
+            ("num", numerical_pipeline, numerical_cols),
         ],
         remainder="drop",
     )
 
-    classifier = RandomForestClassifier(class_weight='balanced', random_state=RANDOM_STATE)
+    rf_clf = RandomForestClassifier(
+        random_state=RANDOM_STATE,
+        n_jobs=-1,
+    )
 
     return Pipeline(
         steps=[
-            ("preprocessor", preprocessor),
-            ("classifier", classifier),
+            ("preprocess", preprocessor),
+            ("clf", rf_clf),
         ]
     )
 
 
-def evaluate_model(model: Pipeline, X_eval: pd.DataFrame, y_eval: pd.Series) -> None:
-    """Evaluate the trained model on the validation (eval) set."""
-    logger.info("Evaluating baseline model on eval set...")
+def tune_model(
+    pipeline: Pipeline,
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+) -> RandomizedSearchCV:
+    """Run randomized hyperparameter search on the training split."""
+    param_distributions = {
+        "clf__n_estimators": randint(5, 50),
+        "clf__criterion": ["gini", "entropy"],
+        "clf__max_features": ["sqrt", "log2"],
+        "clf__max_depth": [10, 20, 30],
+        "clf__min_samples_split": randint(2, 21),
+        "clf__min_samples_leaf": randint(1, 11),
+        "clf__bootstrap": [True, False],
+    }
 
-    y_pred = model.predict(X_eval)
-    y_prob = model.predict_proba(X_eval)[:, 1]
+    logger.info("Starting RandomizedSearchCV on training split...")
+    search = RandomizedSearchCV(
+        estimator=pipeline,
+        param_distributions=param_distributions,
+        n_iter=3,
+        scoring="roc_auc",
+        cv=3,
+        random_state=RANDOM_STATE,
+        n_jobs=-1,
+        verbose=1,
+    )
+    search.fit(X_train, y_train)
 
-    roc_auc = roc_auc_score(y_eval, y_prob)
-    pr_auc = average_precision_score(y_eval, y_prob)
+    logger.info("Best 3-fold CV ROC-AUC (Train): %.4f", search.best_score_)
+    logger.info("Best parameters: %s", search.best_params_)
+    return search
 
-    score_f1 = f1_score(y_eval, y_pred, pos_label=1)
-    score_precision = precision_score(y_eval, y_pred, pos_label=1)
-    score_recall = recall_score(y_eval, y_pred, pos_label=1)
 
-    logger.info("Eval ROC-AUC: %.4f | Eval PR-AUC: %.4f", roc_auc, pr_auc)
-    logger.info("Eval F1: %.4f | Eval Precision: %.4f | Eval Recall: %.4f", score_f1, score_precision, score_recall)
-    print("\nClassification Report (Eval Set):")
-    print(classification_report(y_eval, y_pred))
+def evaluate_split(
+    estimator: Pipeline,
+    X: pd.DataFrame,
+    y: pd.Series,
+    split_name: str,
+) -> dict[str, float]:
+    """Log metrics and print confusion matrix and classification report for a split."""
+    logger.info("Evaluating model on %s split...", split_name)
+
+    y_pred = estimator.predict(X)
+    y_proba = estimator.predict_proba(X)[:, 1]
+
+    roc_auc = roc_auc_score(y, y_proba)
+    pr_auc = average_precision_score(y, y_proba)
+    cm_norm = confusion_matrix(y, y_pred, normalize="true")
+
+    logger.info(
+        "%s | ROC-AUC: %.4f | PR-AUC: %.4f",
+        split_name,
+        roc_auc,
+        pr_auc,
+    )
+
+    print(f"\n--- {split_name} Set Performance ---")
+    print(f"ROC-AUC: {roc_auc:.4f} | PR-AUC: {pr_auc:.4f}")
+    print("\nNormalized Confusion Matrix (rows = actual, cols = predicted):")
+    print(pd.DataFrame(cm_norm, index=["Actual 0", "Actual 1"], columns=["Pred 0", "Pred 1"]).round(4))
+    print("\nClassification Report:")
+    print(classification_report(y, y_pred, digits=4))
+
+    return {"roc_auc": roc_auc, "pr_auc": pr_auc}
 
 
 def save_model(model: Pipeline, path: Path) -> None:
-    """Persist the trained pipeline to disk."""
+    """Save the fitted pipeline to disk."""
     path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, path)
-    logger.info("Saved baseline model to %s", path)
+    logger.info("Saved best model to %s", path)
 
 
 # ---------------------------------------------------------------------
@@ -168,25 +221,34 @@ def save_model(model: Pipeline, path: Path) -> None:
 # ---------------------------------------------------------------------
 
 def main() -> None:
-    logger.info("Starting baseline model training...")
+    logger.info("Starting Random Forest training and evaluation script...")
 
     X_train, y_train = load_split(TRAIN_PATH)
     X_eval, y_eval = load_split(EVAL_PATH)
 
-    numerical_cols, categorical_cols = load_feature_types(
+    numerical_cols, categorical_cols = load_feature_columns(
         DICTIONARY_PATH,
         X_train.columns.tolist(),
     )
 
-    pipeline = build_baseline_pipeline(numerical_cols, categorical_cols)
+    base_pipeline = build_pipeline(numerical_cols, categorical_cols)
+    search = tune_model(base_pipeline, X_train, y_train)
+    best_model = search.best_estimator_
 
-    logger.info("Fitting Random Forest baseline...")
-    pipeline.fit(X_train, y_train)
+    train_metrics = evaluate_split(best_model, X_train, y_train, "Train")
+    eval_metrics = evaluate_split(best_model, X_eval, y_eval, "Eval")
 
-    evaluate_model(pipeline, X_eval, y_eval)
-    save_model(pipeline, MODEL_OUT_PATH)
+    summary_df = pd.DataFrame(
+        [
+            {"split": "train", **train_metrics},
+            {"split": "eval", **eval_metrics},
+        ]
+    )
+    print("\n--- Train vs. Eval Summary ---")
+    print(summary_df.to_string(index=False))
 
-    logger.info("Baseline training complete.")
+    save_model(best_model, MODEL_OUT_PATH)
+    logger.info("Script completed successfully.")
 
 
 if __name__ == "__main__":
