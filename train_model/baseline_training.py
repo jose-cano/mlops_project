@@ -1,5 +1,7 @@
 import logging
 from pathlib import Path
+from config import *
+from utils import load_split, evaluate_split, save_model
 
 import joblib
 import pandas as pd
@@ -22,35 +24,6 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------
-# Paths & Constants
-# ---------------------------------------------------------------------
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-BRONZE_DIR = PROJECT_ROOT / "data" / "bronze"
-SILVER_DIR = PROJECT_ROOT / "data" / "silver"
-MODELS_DIR = PROJECT_ROOT / "models"
-
-DICTIONARY_PATH = BRONZE_DIR / "WiDS Datathon 2020 Dictionary.csv"
-TRAIN_PATH = SILVER_DIR / "train.csv"
-EVAL_PATH = SILVER_DIR / "eval.csv"
-MODEL_OUT_PATH = MODELS_DIR / "rf_tuned.joblib"
-
-TARGET_COL = "hospital_death"
-RANDOM_STATE = 42
-
-EXCLUDED_COLS = [
-    TARGET_COL,
-    "encounter_id",
-    "patient_id",
-    "hospital_id",
-    "readmission_status",
-    "apache_4a_hospital_death_prob",
-    "apache_4a_icu_death_prob",
-]
-
 
 # ---------------------------------------------------------------------
 # Functions
@@ -88,19 +61,6 @@ def load_feature_columns(
         len(categorical_cols),
     )
     return numerical_cols, categorical_cols
-
-
-def load_split(path: Path) -> tuple[pd.DataFrame, pd.Series]:
-    """Load a dataset split, drop excluded columns, and separate features from target."""
-    logger.info("Loading %s", path.name)
-    df = pd.read_csv(path)
-
-    cols_to_drop = [c for c in EXCLUDED_COLS if c in df.columns]
-    X = df.drop(columns=cols_to_drop)
-    y = df[TARGET_COL]
-
-    logger.info("Loaded %s | rows=%d | features=%d", path.name, len(X), X.shape[1])
-    return X, y
 
 
 def build_pipeline(
@@ -176,46 +136,6 @@ def tune_model(
     return search
 
 
-def evaluate_split(
-    estimator: Pipeline,
-    X: pd.DataFrame,
-    y: pd.Series,
-    split_name: str,
-) -> dict[str, float]:
-    """Log metrics and print confusion matrix and classification report for a split."""
-    logger.info("Evaluating model on %s split...", split_name)
-
-    y_pred = estimator.predict(X)
-    y_proba = estimator.predict_proba(X)[:, 1]
-
-    roc_auc = roc_auc_score(y, y_proba)
-    pr_auc = average_precision_score(y, y_proba)
-    cm_norm = confusion_matrix(y, y_pred, normalize="true")
-
-    logger.info(
-        "%s | ROC-AUC: %.4f | PR-AUC: %.4f",
-        split_name,
-        roc_auc,
-        pr_auc,
-    )
-
-    print(f"\n--- {split_name} Set Performance ---")
-    print(f"ROC-AUC: {roc_auc:.4f} | PR-AUC: {pr_auc:.4f}")
-    print("\nNormalized Confusion Matrix (rows = actual, cols = predicted):")
-    print(pd.DataFrame(cm_norm, index=["Actual 0", "Actual 1"], columns=["Pred 0", "Pred 1"]).round(4))
-    print("\nClassification Report:")
-    print(classification_report(y, y_pred, digits=4))
-
-    return {"roc_auc": roc_auc, "pr_auc": pr_auc}
-
-
-def save_model(model: Pipeline, path: Path) -> None:
-    """Save the fitted pipeline to disk."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, path)
-    logger.info("Saved best model to %s", path)
-
-
 # ---------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------
@@ -247,7 +167,7 @@ def main() -> None:
     print("\n--- Train vs. Eval Summary ---")
     print(summary_df.to_string(index=False))
 
-    save_model(best_model, MODEL_OUT_PATH)
+    save_model(best_model, BASELINE_MODEL_OUT_PATH)
     logger.info("Script completed successfully.")
 
 
