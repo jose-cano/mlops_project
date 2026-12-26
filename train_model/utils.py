@@ -33,6 +33,40 @@ def load_split(path: Path) -> tuple[pd.DataFrame, pd.Series]:
     return X, y
 
 
+def load_feature_columns(
+    dictionary_path: Path,
+    feature_cols: list[str],
+) -> tuple[list[str], list[str]]:
+    """Load numerical and categorical feature names from the WiDS data dictionary."""
+    logger.info("Loading data dictionary from %s", dictionary_path)
+    df_dict = pd.read_csv(dictionary_path)
+
+    cat_fields = df_dict[
+        df_dict["Data Type"].isin(["integer", "string", "binary"])
+    ]["Variable Name"].tolist()
+
+    num_fields = df_dict[
+        df_dict["Data Type"] == "numeric"
+    ]["Variable Name"].tolist()
+
+    # BMI is mislabeled in the original data dictionary
+    if "bmi" in cat_fields:
+        cat_fields.remove("bmi")
+    if "bmi" not in num_fields:
+        num_fields.append("bmi")
+
+    feature_set = set(feature_cols)
+    categorical_cols = [c for c in cat_fields if c in feature_set]
+    numerical_cols = [c for c in num_fields if c in feature_set]
+
+    logger.info(
+        "Dictionary mapping | %d numerical features | %d categorical features",
+        len(numerical_cols),
+        len(categorical_cols),
+    )
+    return numerical_cols, categorical_cols
+
+
 def save_model(model: Pipeline, path: Path) -> None:
     """Save the fitted pipeline to disk."""
     path.parent.mkdir(parents=True, exist_ok=True)
