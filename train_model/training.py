@@ -3,7 +3,7 @@
 # Between load_features and build_pipeline, maybe generate domain specific features
 # this must still return a list of features, e.g. categorical_cols, numerical_cols
 # if it also returns a domain specific set e.g. "lab_feautures" and "vital_features",
-# must modify the build_pipeline function
+# must modify the build_pipeline function to accept and process these features
 # _________________________________________________
 # Need to change build_pipeline to use better model
 # maybe also specific preprocessing steps
