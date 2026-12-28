@@ -14,7 +14,7 @@
 # Add MLFlow model exp tracking
 
 
-
+import os
 import logging
 from pathlib import Path
 from config import *
@@ -22,7 +22,7 @@ from utils import load_split, load_feature_columns, evaluate_split, save_model
 
 import joblib
 import pandas as pd
-from scipy.stats import randint
+from scipy.stats import loguniform, randint, uniform
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
@@ -35,12 +35,42 @@ from sklearn.metrics import (
 from sklearn.model_selection import RandomizedSearchCV
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.utils.validation import check_is_fitted
+from xgboost import XGBClassifier
 
 logging.basicConfig(
+    filename=LOG_FILE,
+    filemode="a",
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
+    force=True
 )
+
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------
+# Custom preprocessing
+# ---------------------------------------------------------------------
+
+class NonMissingCount(BaseEstimator, TransformerMixin):
+    def __init__(self, name: str = "non_missing_count"):
+        self.name = name
+
+    def fit(self, X, y=None):
+        if hasattr(X, "shape"):
+            self.n_features_in_ = X.shape[1]
+        self.fitted_ = True
+        return self
+
+    def transform(self, X):
+        check_is_fitted(self, "fitted_")
+        df = X if isinstance(X, pd.DataFrame) else pd.DataFrame(X)
+        counts = df.notna().sum(axis=1).to_numpy()
+        return counts.reshape(-1, 1)
+
+    def get_feature_names_out(self, input_features=None):
+        return np.asarray([self.name], dtype=object)
 
 # ---------------------------------------------------------------------
 # Functions
@@ -50,11 +80,12 @@ def build_pipeline(
     numerical_cols: list[str],
     categorical_cols: list[str],
 ) -> Pipeline:
-    """Build preprocessing + Random Forest pipeline."""
+    """Build preprocessing + model pipeline."""
+
     categorical_pipeline = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="most_frequent")),
-            ("encoder", OneHotEncoder(handle_unknown="ignore")),
+            ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
         ]
     )
 
@@ -66,23 +97,17 @@ def build_pipeline(
 
     preprocessor = ColumnTransformer(
         transformers=[
+            ('labs', NonMissingCount(), LAB_COLS),
+            ('vitals', NonMissingCount(), VITAL_COLS),
             ("cat", categorical_pipeline, categorical_cols),
             ("num", numerical_pipeline, numerical_cols),
         ],
         remainder="drop",
     )
 
-    rf_clf = RandomForestClassifier(
-        random_state=RANDOM_STATE,
-        n_jobs=-1,
-    )
-
-    return Pipeline(
-        steps=[
-            ("preprocess", preprocessor),
-            ("clf", rf_clf),
-        ]
-    )
+    return Pipeline(steps=[
+    ("preprocessor", preprocessor),
+    ("clf", XGBClassifier())])
 
 
 def tune_model(
@@ -91,14 +116,16 @@ def tune_model(
     y_train: pd.Series,
 ) -> RandomizedSearchCV:
     """Run randomized hyperparameter search on the training split."""
+
     param_distributions = {
-        "clf__n_estimators": randint(5, 50),
-        "clf__criterion": ["gini", "entropy"],
-        "clf__max_features": ["sqrt", "log2"],
-        "clf__max_depth": [10, 20, 30],
-        "clf__min_samples_split": randint(2, 21),
-        "clf__min_samples_leaf": randint(1, 11),
-        "clf__bootstrap": [True, False],
+        "clf__n_estimators": randint(100, 701),
+        "clf__max_depth": randint(2, 13),
+        "clf__learning_rate": loguniform(0.01, 0.2),
+        "clf__min_child_weight": randint(1, 21),
+        "clf__subsample": uniform(0.6, 0.4),          # [0.6, 1.0)
+        "clf__colsample_bytree": uniform(0.6, 0.4),   # [0.6, 1.0)
+        "clf__reg_alpha": loguniform(1e-6, 10.0),     # optional L1 regularization
+        "clf__reg_lambda": loguniform(1e-3, 10.0),    # optional L2 regularization
     }
 
     logger.info("Starting RandomizedSearchCV on training split...")
@@ -124,7 +151,7 @@ def tune_model(
 # ---------------------------------------------------------------------
 
 def main() -> None:
-    logger.info("Starting Random Forest training and evaluation script...")
+    logger.info("Starting XGBoost training and evaluation script...")
 
     X_train, y_train = load_split(TRAIN_PATH)
     X_eval, y_eval = load_split(EVAL_PATH)
@@ -150,7 +177,7 @@ def main() -> None:
     print("\n--- Train vs. Eval Summary ---")
     print(summary_df.to_string(index=False))
 
-    save_model(best_model, BASELINE_MODEL_OUT_PATH)
+    save_model(best_model, MODEL_OUT_PATH)
     logger.info("Script completed successfully.")
 
 
